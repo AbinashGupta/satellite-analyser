@@ -1,0 +1,66 @@
+# LLM Configuration
+llm:
+  provider: openrouter
+  default_model: openai/gpt-4o
+  api_base: https://openrouter.ai/api/v1
+  fallback_to_keywords: true
+  max_retries: 3
+  timeout: 30
+
+# Local LLM Configuration (for summarization)
+local_llm:
+  enabled: true
+  provider: ollama  # 'ollama' or 'lmstudio'
+  base_url: http://localhost:11434  # Ollama default, use http://localhost:1234 for LM Studio
+  model: llama3.2  # Model name for Ollama, or 'local-model' for LM Studio
+  fallback_to_openrouter: true  # If local LLM fails, use OpenRouter
+
+# Sector Analysis Configuration
+sector_analysis:
+  identify_sector: true
+  collect_sector_news: true
+  max_company_articles: 10  # Max articles to scrape for company
+  max_sector_articles: 15  # Max articles to scrape for sector
+  scrape_full_content: true
+  use_local_llm_for_summary: true
+
+# News Collection
+news:
+  backends:
+    - google_rss
+    - newspaper3k
+  lookback_days: 30
+  max_articles: 50
+
+# Telegram Configuration
+telegram:
+  channels:
+    - channel_name_1
+    - channel_name_2
+  lookback_days: 14
+  max_messages: 100
+
+# PDF Research Reports
+pdfs:
+  technofunda_folder: data/research/technofunda
+  enable_rag: true
+  embedding_model: sentence-transformers/all-MiniLM-L6-v2
+
+# Data Collection
+collectors:
+  lookback_days: 30
+  cache_enabled: true
+  cache_ttl_hours: 24
+
+# Output Configuration
+output:
+  reports_folder: data/reports
+  evidence_folder: data/evidence
+  generate_html: true
+  generate_csv: true
+
+# Execution
+execution:
+  parallel: false
+  dry_run: false
+
