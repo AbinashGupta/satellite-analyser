@@ -67,6 +67,8 @@ class TickerResultModel(BaseModel):
     parameters: Dict[str, ParameterResultModel]
     remarks: str
     date_scored: str
+    full_ai_response: Optional[Dict[str, Any]] = None  # Complete JSON from AI agent
+    ai_error: Optional[bool] = False  # True if AI call failed and fallback values used
 
 
 class JobResults(BaseModel):

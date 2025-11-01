@@ -4,6 +4,7 @@ import { ThemeProvider, createTheme, CssBaseline } from '@mui/material';
 import HomePage from './pages/HomePage';
 import SingleAnalysisPage from './pages/SingleAnalysisPage';
 import ResultsPage from './pages/ResultsPage';
+import TickerDetailPage from './pages/TickerDetailPage';
 
 const theme = createTheme({
   palette: {
@@ -26,6 +27,7 @@ function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/analyze-single" element={<SingleAnalysisPage />} />
           <Route path="/results/:jobId" element={<ResultsPage />} />
+          <Route path="/results/:jobId/ticker/:ticker" element={<TickerDetailPage />} />
         </Routes>
       </BrowserRouter>
     </ThemeProvider>

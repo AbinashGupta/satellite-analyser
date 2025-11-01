@@ -78,4 +78,6 @@ class Config(BaseModel):
     collectors: Dict[str, Any]
     output: Dict[str, Any]
     execution: Dict[str, Any]
+    openai: Dict[str, Any] = Field(default_factory=dict)  # OpenAI configuration for AI one-shot analysis
+    analysis: Dict[str, Any] = Field(default_factory=dict)  # Analysis configuration (feature flags, etc.)
 
