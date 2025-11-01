@@ -58,8 +58,8 @@ class BaseParameter(ABC):
         """
         # Smart truncation: complete the sentence after minimum length
         if detailed:
-            # For detailed mode: at least 100 words, complete the sentence
-            truncated_explanation = self._smart_truncate(explanation, min_words=100, max_chars=1200)
+            # For detailed mode: at least 100 words, allow up to 5000 chars for full LLM response
+            truncated_explanation = self._smart_truncate(explanation, min_words=100, max_chars=5000)
         else:
             # For brief mode: keep it short
             truncated_explanation = explanation[:240]

@@ -13,19 +13,27 @@ from services.sector_identifier import SectorIdentifier
 
 class SectorAnalyser(BaseParameter):
     """
-    Analyse sector trends to detect headwinds or tailwinds.
+    Analyse sector trends to detect headwinds or tailwinds from an Indian investor's perspective.
 
     This analyser follows a comprehensive pipeline:
     1. Identify the sector for the given ticker
-    2. Collect comprehensive news (company + sector level)
-    3. Scrape full content from news articles
-    4. Summarize content using local LLM (Ollama/LM Studio)
-    5. Analyze with OpenAI to determine final flag
+    2. Collect ONLY sector-level news focused on India and Indian markets
+       - Includes Indian sector news and global news affecting Indian markets
+       - Filters for India-specific context (NSE, BSE, RBI, SEBI, etc.)
+    3. Scrape full content from sector news articles
+    4. Summarize each article individually (max 200 words each)
+    5. Analyze with OpenAI to determine final flag from Indian investor perspective
 
     Flag Values:
-    - +1: Sector experiencing tailwinds (positive trends, growth)
+    - +1: Sector experiencing tailwinds (positive trends, growth) in India
     - 0: No clear sector signal
-    - -1: Sector experiencing headwinds (regulatory issues, declining demand)
+    - -1: Sector experiencing headwinds (regulatory issues, declining demand) in India
+    
+    Note: 
+    - This analyser focuses purely on sector-level trends and does NOT
+      analyze company-specific news. Company analysis should be done by other parameters.
+    - All analysis is done from the perspective of an Indian stock market investor.
+    - Considers Indian government policies, RBI policies, SEBI regulations, and domestic market conditions.
     """
 
     def __init__(self, config: Config):
@@ -54,8 +62,7 @@ class SectorAnalyser(BaseParameter):
 
         # Get configuration
         self.sector_config = config.sector_analysis if hasattr(config, 'sector_analysis') else {}
-        self.max_company_articles = self.sector_config.get("max_company_articles", 10)
-        self.max_sector_articles = self.sector_config.get("max_sector_articles", 15)
+        self.max_sector_articles = self.sector_config.get("max_sector_articles", 20)
         self.scrape_full_content = self.sector_config.get("scrape_full_content", True)
         self.use_local_llm = self.sector_config.get("use_local_llm_for_summary", True)
 
@@ -84,20 +91,18 @@ class SectorAnalyser(BaseParameter):
             sector_info = self._identify_sector(ticker)
             logger.info(f"Identified sector: {sector_info['sector']} / {sector_info['industry']}")
 
-            # Step 2: Collect comprehensive news
-            company_news, sector_news = self._collect_comprehensive_news(
-                ticker, company_name, sector_info
-            )
+            # Step 2: Collect ONLY sector-level news (no company-specific news)
+            sector_news = self._collect_sector_news(sector_info)
 
-            if not company_news and not sector_news:
+            if not sector_news:
                 return self._create_result(
                     flag=0,
-                    explanation="No news available for sector analysis",
+                    explanation="No sector news available for analysis",
                     evidence=[],
                 )
 
-            # Step 3: Scrape full content
-            all_articles = self._scrape_full_content(company_news, sector_news)
+            # Step 3: Scrape full content from sector news
+            all_articles = self._scrape_sector_content(sector_news)
 
             # Step 4: Summarize using local LLM
             summary = self._summarize_articles(all_articles, sector_info)
@@ -105,8 +110,8 @@ class SectorAnalyser(BaseParameter):
             # Step 5: Analyze with OpenAI to get final flag
             result = self._analyze_with_openai(summary, sector_info, ticker, detailed=detailed)
 
-            # Create evidence from news
-            evidence = self._create_evidence(company_news, sector_news)
+            # Create evidence from sector news only
+            evidence = self._create_evidence_from_sector(sector_news)
 
             return self._create_result(
                 flag=result["flag"],
@@ -142,129 +147,161 @@ class SectorAnalyser(BaseParameter):
         )
         return sector_info
 
-    def _collect_comprehensive_news(
-        self, ticker: str, company_name: Optional[str], sector_info: Dict[str, Any]
-    ) -> tuple[List[NewsItem], List[NewsItem]]:
+    def _collect_sector_news(self, sector_info: Dict[str, Any]) -> List[NewsItem]:
         """
-        Collect comprehensive news about the company and sector.
+        Collect ONLY sector-level news (no company-specific news).
 
         Args:
-            ticker: Stock ticker symbol
-            company_name: Company name
             sector_info: Sector information
 
         Returns:
-            Tuple of (company_news, sector_news)
+            List of sector news items
         """
-        logger.info("Collecting comprehensive news...")
+        logger.info("Collecting sector-level news only...")
+        logger.debug(f"Sector info: {sector_info}")
 
-        # Collect company-specific news
-        if self.scrape_full_content:
-            company_news = self.news_collector.collect_with_full_content(
-                ticker, company_name, max_articles_to_scrape=self.max_company_articles
-            )
-        else:
-            company_news = self.news_collector.collect(ticker, company_name)
-
-        logger.info(f"Collected {len(company_news)} company news articles")
-
-        # Collect sector-level news
+        # Collect sector-level news only
         sector_news = []
-        if sector_info["sector"] != "Unknown":
-            sector_news = self.news_collector.collect_sector_news(
-                sector=sector_info["sector"],
-                industry=sector_info.get("industry"),
-                max_articles=self.max_sector_articles,
-            )
-            logger.info(f"Collected {len(sector_news)} sector news articles")
+        sector = sector_info.get("sector", "Unknown")
+        industry = sector_info.get("industry", "Unknown")
+        
+        if sector != "Unknown" and sector:
+            try:
+                sector_news = self.news_collector.collect_sector_news(
+                    sector=sector,
+                    industry=industry if industry != "Unknown" else None,
+                    max_articles=self.max_sector_articles,
+                )
+                logger.info(f"Collected {len(sector_news)} sector news articles")
+                if len(sector_news) == 0:
+                    logger.warning(f"No sector news found for sector: {sector}, industry: {industry}")
+            except Exception as e:
+                logger.error(f"Error collecting sector news: {e}", exc_info=True)
+        else:
+            logger.warning(f"Cannot collect sector news - sector is '{sector}' (must not be 'Unknown' or empty)")
 
-        return company_news, sector_news
+        return sector_news
 
-    def _scrape_full_content(
-        self, company_news: List[NewsItem], sector_news: List[NewsItem]
-    ) -> Dict[str, str]:
+    def _scrape_sector_content(self, sector_news: List[NewsItem]) -> Dict[str, str]:
         """
-        Scrape full content from news articles.
+        Scrape full content from sector news articles only using comprehensive scraper.
 
         Args:
-            company_news: Company news items
             sector_news: Sector news items
 
         Returns:
             Dictionary mapping article titles to their full content
         """
         if not self.scrape_full_content:
-            return {}
+            # If scraping disabled, just use snippets
+            return {item.title: item.snippet for item in sector_news if item.snippet}
 
-        logger.info("Extracting full article content...")
+        logger.info(f"Scraping full content from {len(sector_news)} sector news articles...")
 
         all_articles = {}
 
-        # Extract full content from company news
-        for item in company_news:
+        # First, check which articles already have full_text
+        articles_to_scrape = []
+        for item in sector_news[:self.max_sector_articles]:
             if item.full_text:
                 all_articles[item.title] = item.full_text
-            elif item.snippet:
-                all_articles[item.title] = item.snippet
-
-        # Extract full content from sector news (scrape if needed)
-        for item in sector_news[:5]:  # Limit sector news scraping
-            if item.full_text:
-                all_articles[item.title] = item.full_text
+                logger.debug(f"Using existing full_text for: {item.title[:50]}")
             else:
-                # Try to scrape
-                full_text = self.news_collector.fetch_article_text(item.url)
-                if full_text:
-                    all_articles[item.title] = full_text
-                elif item.snippet:
-                    all_articles[item.title] = item.snippet
+                articles_to_scrape.append(item)
 
-        logger.info(f"Extracted content from {len(all_articles)} articles")
+        # Use comprehensive scraper for articles that need scraping
+        if articles_to_scrape:
+            urls_to_scrape = [item.url for item in articles_to_scrape]
+            logger.info(f"Scraping {len(urls_to_scrape)} articles using comprehensive scraper...")
+            
+            # Use the scraper service for comprehensive scraping
+            scraped_content = self.news_collector.scraper.scrape_multiple(
+                urls_to_scrape, 
+                max_articles=len(urls_to_scrape)
+            )
+
+            # Update articles with scraped content
+            for item in articles_to_scrape:
+                if item.url in scraped_content:
+                    full_text = scraped_content[item.url]
+                    if full_text and len(full_text) > 100:  # Ensure we got substantial content
+                        all_articles[item.title] = full_text
+                        logger.debug(f"Successfully scraped {len(full_text)} chars for: {item.title[:50]}")
+                    else:
+                        # Fallback to snippet if scraping didn't work well
+                        if item.snippet:
+                            all_articles[item.title] = item.snippet
+                            logger.debug(f"Using snippet for: {item.title[:50]} (scraping returned insufficient content)")
+                elif item.snippet:
+                    # Fallback to snippet if scraping failed
+                    all_articles[item.title] = item.snippet
+                    logger.debug(f"Using snippet for: {item.title[:50]} (scraping failed)")
+
+        logger.info(f"Extracted content from {len(all_articles)} sector articles (total chars: {sum(len(v) for v in all_articles.values())})")
         return all_articles
 
     def _summarize_articles(
         self, articles: Dict[str, str], sector_info: Dict[str, Any]
     ) -> str:
         """
-        Summarize articles using local LLM or fallback to OpenRouter.
+        Summarize articles - each article individually to max 200 words, then combine.
 
         Args:
             articles: Dictionary of article titles to content
             sector_info: Sector information
 
         Returns:
-            Comprehensive summary of all articles
+            Comprehensive summary combining all article summaries
         """
         if not articles:
             return "No article content available for summarization."
 
-        logger.info("Summarizing articles...")
+        logger.info(f"Summarizing {len(articles)} articles individually (max 200 words each)...")
 
-        # Combine all article content
-        combined_content = "\n\n".join(
-            [f"Article: {title}\n{content[:2000]}" for title, content in articles.items()]
-        )
+        article_summaries = []
 
-        # Try local LLM first if enabled
-        if self.use_local_llm and self.local_llm and self.local_llm.is_available():
-            try:
-                logger.info("Using local LLM for summarization")
-                summary = self.local_llm.summarize_multiple_articles(articles, max_summary_length=300)
-                if summary:
-                    logger.info("Successfully summarized with local LLM")
-                    return summary
-            except Exception as e:
-                logger.warning(f"Local LLM summarization failed: {e}")
+        # Summarize each article individually
+        for title, content in articles.items():
+            if not content or len(content.strip()) < 50:
+                logger.warning(f"Skipping article '{title[:50]}...' - insufficient content")
+                continue
 
-        # Fallback to OpenRouter
-        logger.info("Using OpenRouter for summarization")
-        try:
-            summary = self.llm_client.summarize_text(combined_content[:6000], max_length=500)
-            return summary
-        except Exception as e:
-            logger.warning(f"OpenRouter summarization failed: {e}")
-            # Last resort: truncate combined content
-            return combined_content[:1000]
+            logger.debug(f"Summarizing article: {title[:50]}... ({len(content)} chars)")
+
+            # Try local LLM first if enabled
+            summary = None
+            if self.use_local_llm and self.local_llm and self.local_llm.is_available():
+                try:
+                    summary = self.local_llm.summarize_text(content, max_length=200)
+                except Exception as e:
+                    logger.debug(f"Local LLM summarization failed for article: {e}")
+
+            # Fallback to OpenRouter
+            if not summary:
+                try:
+                    # Limit content to reasonable size for summarization (first 5000 chars)
+                    content_preview = content[:5000] if len(content) > 5000 else content
+                    # Note: summarize_text already has India-focused prompts via system message
+                    summary = self.llm_client.summarize_text(content_preview, max_length=200)
+                except Exception as e:
+                    logger.warning(f"OpenRouter summarization failed for article: {e}")
+                    # Last resort: use first 200 words of content
+                    words = content.split()[:200]
+                    summary = " ".join(words) + "..."
+
+            if summary:
+                article_summaries.append(f"**{title}**\n{summary}\n")
+                logger.debug(f"Summarized article '{title[:50]}...' to {len(summary)} chars")
+
+        if not article_summaries:
+            logger.warning("No articles were successfully summarized")
+            return "No articles could be summarized for analysis."
+
+        # Combine all article summaries
+        combined_summary = "\n\n".join(article_summaries)
+        logger.info(f"Combined {len(article_summaries)} article summaries ({len(combined_summary)} total chars)")
+
+        return combined_summary
 
     def _analyze_with_openai(
         self, summary: str, sector_info: Dict[str, Any], ticker: str, detailed: bool = False
@@ -284,11 +321,14 @@ class SectorAnalyser(BaseParameter):
 
         context = (
             f"Analyzing {ticker} in the {sector_info['sector']} sector "
-            f"({sector_info.get('industry', 'N/A')} industry). "
-            f"Focus on sector-level trends, government policies, demand patterns, "
-            f"regulatory changes, and overall industry outlook. "
+            f"({sector_info.get('industry', 'N/A')} industry) from the perspective of an Indian stock market investor. "
+            f"Focus on: sector-level trends in India, Indian government policies, domestic demand patterns, "
+            f"regulatory changes affecting Indian markets, RBI policies, SEBI regulations, "
+            f"and overall industry outlook in the Indian context. "
+            f"Also consider global news that impacts the Indian sector (e.g., international commodity prices, "
+            f"global supply chain issues, foreign investment trends). "
             f"Determine if the sector is experiencing tailwinds (+1), "
-            f"headwinds (-1), or neutral conditions (0)."
+            f"headwinds (-1), or neutral conditions (0) from an Indian investor's perspective."
         )
 
         result = self.llm_client.extract_flag_with_reasoning(
@@ -309,14 +349,11 @@ class SectorAnalyser(BaseParameter):
         logger.info(f"OpenAI analysis complete: Flag={result['flag']}, Explanation={result['explanation'][:50]}...")
         return result
 
-    def _create_evidence(
-        self, company_news: List[NewsItem], sector_news: List[NewsItem]
-    ) -> List[Evidence]:
+    def _create_evidence_from_sector(self, sector_news: List[NewsItem]) -> List[Evidence]:
         """
-        Create evidence list from news items.
+        Create evidence list from sector news items only.
 
         Args:
-            company_news: Company news items
             sector_news: Sector news items
 
         Returns:
@@ -324,18 +361,8 @@ class SectorAnalyser(BaseParameter):
         """
         evidence = []
 
-        # Add company news evidence
-        for item in company_news[:3]:
-            evidence.append(
-                Evidence(
-                    source_type="company_news",
-                    source_id=item.url,
-                    snippet=item.title,
-                )
-            )
-
-        # Add sector news evidence
-        for item in sector_news[:3]:
+        # Add sector news evidence (top 5 articles)
+        for item in sector_news[:5]:
             evidence.append(
                 Evidence(
                     source_type="sector_news",

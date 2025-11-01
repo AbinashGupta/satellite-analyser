@@ -90,8 +90,8 @@ async def run_single_ticker_analysis(
             })
 
             try:
-                # Run analysis
-                result = await analyser.analyse(ticker)
+                # Run analysis with detailed=True for single ticker view
+                result = await analyser.analyse(ticker, detailed=True)
                 results[analyser.parameter_name] = result
 
                 # Send completion message for this parameter

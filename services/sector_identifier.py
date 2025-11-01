@@ -37,11 +37,27 @@ class SectorIdentifier:
         """
         logger.info(f"Identifying sector for {ticker}")
 
-        # Try yfinance first (most reliable and free)
-        if self.yahoo_finance_available:
-            result = self._identify_via_yfinance(ticker)
+        # Try yfinance with NSE suffix for Indian tickers
+        if self._is_indian_ticker(ticker) and self.yahoo_finance_available:
+            result = self._identify_via_yfinance_nse(ticker)
             if result:
                 return result
+
+        # Try common variations for Indian tickers that might not pass _is_indian_ticker check
+        # Some tickers might have different formats (e.g., JETAIRWAYS vs JETAIRWAYS.NS)
+        if self.yahoo_finance_available:
+            # Try variations if not already tried above
+            variations = []
+            if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+                variations = [f"{ticker}.NS", f"{ticker}.BO", ticker]  # Also try base ticker
+            else:
+                variations = [ticker]  # Already has suffix, try as-is
+            
+            for variation in variations:
+                result = self._identify_via_yfinance(variation)
+                if result:
+                    logger.info(f"Found sector using variation: {variation}")
+                    return result
 
         # Try Alpha Vantage as fallback
         if self.alpha_vantage_key:
@@ -124,6 +140,75 @@ class SectorIdentifier:
             logger.debug(f"Alpha Vantage sector identification failed: {e}")
 
         return None
+
+    def _identify_via_yfinance_nse(self, ticker: str) -> Optional[Dict[str, Any]]:
+        """
+        Identify sector using yfinance with NSE suffix for Indian tickers.
+        
+        Args:
+            ticker: Stock ticker symbol (without exchange suffix)
+            
+        Returns:
+            Sector information or None if failed
+        """
+        try:
+            import yfinance as yf
+
+            # Try with .NS (NSE) suffix
+            nse_ticker = f"{ticker}.NS"
+            logger.debug(f"Trying NSE ticker: {nse_ticker}")
+            stock = yf.Ticker(nse_ticker)
+            info = stock.info
+
+            sector = info.get("sector", "Unknown")
+            industry = info.get("industry", "Unknown")
+
+            if sector and sector != "Unknown" and sector != "":
+                logger.info(f"Identified sector via yfinance (NSE): {sector} / {industry}")
+                return {
+                    "sector": sector,
+                    "industry": industry,
+                    "source": "yfinance_nse",
+                }
+            else:
+                logger.debug(f"NSE lookup returned sector: {sector}, industry: {industry}")
+            
+            # If NSE fails, try with .BO (BSE) suffix
+            bse_ticker = f"{ticker}.BO"
+            logger.debug(f"Trying BSE ticker: {bse_ticker}")
+            stock = yf.Ticker(bse_ticker)
+            info = stock.info
+
+            sector = info.get("sector", "Unknown")
+            industry = info.get("industry", "Unknown")
+
+            if sector and sector != "Unknown" and sector != "":
+                logger.info(f"Identified sector via yfinance (BSE): {sector} / {industry}")
+                return {
+                    "sector": sector,
+                    "industry": industry,
+                    "source": "yfinance_bse",
+                }
+            else:
+                logger.debug(f"BSE lookup returned sector: {sector}, industry: {industry}")
+        except Exception as e:
+            logger.warning(f"yfinance NSE/BSE sector identification failed for {ticker}: {e}")
+
+        return None
+
+    def _is_indian_ticker(self, ticker: str) -> bool:
+        """
+        Returns True if ticker looks like an NSE/BSE symbol (simple heuristic).
+        
+        Args:
+            ticker: Stock ticker symbol
+            
+        Returns:
+            True if ticker appears to be an Indian stock symbol
+        """
+        # Indian tickers are typically all uppercase letters, 3-8 characters
+        # and don't contain dots or hyphens (unlike US tickers)
+        return ticker.isalpha() and ticker.isupper() and 3 <= len(ticker) <= 8
 
     def get_sector_keywords(self, sector: str) -> list[str]:
         """

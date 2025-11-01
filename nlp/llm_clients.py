@@ -293,21 +293,40 @@ class OpenRouterClient:
 
     def summarize_text(self, text: str, max_length: int = 200) -> str:
         """
-        Summarize text to a maximum length.
+        Summarize text to a maximum length (in words).
 
         Args:
             text: Text to summarize
-            max_length: Maximum length of summary
+            max_length: Maximum length of summary in words
 
         Returns:
             Summarized text
         """
         try:
-            prompt = f"Summarize the following in {max_length} characters or less:"
-            response = self._call_llm(prompt, text)
-            return response[:max_length]
+            system_message = (
+                "You are a financial news summarizer. Extract key information relevant to stock market and sector analysis. "
+                "Focus on: sector trends, regulatory changes, market sentiment, government policies, demand patterns, and industry outlook."
+            )
+            
+            prompt = (
+                f"Summarize the following news article in approximately {max_length} words. "
+                f"Focus on information relevant to sector trends, market analysis, and financial implications. "
+                f"Be concise but comprehensive:\n\n{text}"
+            )
+            
+            response = self._call_llm(prompt, text, system_message)
+            
+            # Ensure response doesn't exceed max_length words
+            words = response.split()
+            if len(words) > max_length:
+                response = " ".join(words[:max_length]) + "..."
+            
+            return response
         except Exception as e:
             logger.warning(f"LLM summarization failed: {e}")
-            # Simple truncation fallback
-            return text[:max_length] + "..." if len(text) > max_length else text
+            # Simple truncation fallback (by words)
+            words = text.split()
+            if len(words) > max_length:
+                return " ".join(words[:max_length]) + "..."
+            return text
 

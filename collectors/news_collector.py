@@ -233,45 +233,111 @@ class NewsCollector:
         Returns:
             List of NewsItem objects about the sector
         """
-        logger.info(f"Collecting sector news for {sector}")
+        logger.info(f"Collecting sector news for {sector}" + (f" / {industry}" if industry else ""))
 
-        # Build search query
-        query = f"{sector} sector"
-        if industry:
-            query += f" {industry}"
+        # Build search query - focus on India and Indian market
+        # Use industry-specific terms instead of generic sector names
+        # For airlines, use "aviation" or "airlines" instead of "Industrials"
+        if industry and industry != "Unknown":
+            # Use industry name as primary search term
+            if industry.lower() in ["airlines", "airline"]:
+                query = "aviation airlines India"
+            elif industry.lower() in ["information technology services", "it services"]:
+                query = "IT technology sector India"
+            elif industry.lower() in ["oil & gas", "oil and gas"]:
+                query = "oil gas energy India"
+            else:
+                query = f"{industry} India"
+        else:
+            query = f"{sector} sector India"
+        
+        # Add India-specific keywords for better filtering
+        query += " Indian market trends outlook"
+        
+        # Add sector name if different from industry
+        if industry and industry != "Unknown" and sector.lower() != industry.lower():
+            query += f" {sector}"
+        
+        # Add NSE BSE for stock market context
+        query += " NSE BSE"
 
-        # Add relevant keywords
-        query += " trends market outlook"
-
-        url = f"https://news.google.com/rss/search?q={query}&hl=en-IN&gl=IN&ceid=IN:en"
+        # URL encode the query
+        from urllib.parse import quote_plus
+        encoded_query = quote_plus(query)
+        url = f"https://news.google.com/rss/search?q={encoded_query}&hl=en-IN&gl=IN&ceid=IN:en"
+        
+        logger.debug(f"Google News RSS URL: {url}")
 
         try:
             feed = feedparser.parse(url)
+            
+            # Check if feed parsing was successful
+            if feed.bozo:
+                logger.warning(f"Feed parsing error: {feed.bozo_exception}")
+            
             items = []
             cutoff_date = datetime.now() - timedelta(days=self.lookback_days)
+            
+            logger.debug(f"Feed has {len(feed.entries)} entries, lookback_days={self.lookback_days}")
 
-            for entry in feed.entries[:max_articles]:
+            # Track articles by date for better filtering
+            recent_items = []
+            older_items = []
+            
+            for entry in feed.entries[:max_articles * 2]:  # Check more entries to account for date filtering
                 try:
-                    published = datetime(*entry.published_parsed[:6])
-                    if published < cutoff_date:
-                        continue
+                    # Handle published date parsing
+                    if hasattr(entry, 'published_parsed') and entry.published_parsed:
+                        published = datetime(*entry.published_parsed[:6])
+                        if published < cutoff_date:
+                            # Keep older articles as fallback
+                            older_items.append((entry, published))
+                            continue
+                        recent_items.append((entry, published))
+                    else:
+                        # If no published date, assume recent
+                        published = datetime.now()
+                        recent_items.append((entry, published))
+                        logger.debug(f"Article missing published date: {entry.title[:50]}")
 
+                except Exception as e:
+                    logger.warning(f"Failed to parse entry date: {e}")
+                    # Include articles with date parsing errors as fallback
+                    older_items.append((entry, datetime.now()))
+
+            # Use recent items first
+            items_to_process = recent_items[:max_articles]
+            
+            # If we don't have enough recent items, add older items up to max_articles
+            if len(items_to_process) < max_articles and older_items:
+                needed = max_articles - len(items_to_process)
+                # Sort older items by date (most recent first) and take top ones
+                older_items_sorted = sorted(older_items, key=lambda x: x[1], reverse=True)
+                items_to_process.extend(older_items_sorted[:needed])
+                logger.info(f"Using {len(older_items_sorted[:needed])} older articles to reach minimum count")
+
+            # Convert to NewsItem objects
+            items = []
+            for entry, published in items_to_process:
+                try:
                     items.append(
                         NewsItem(
                             title=entry.title,
                             url=entry.link,
                             published_at=published,
                             source=entry.get("source", {}).get("title", "Google News"),
-                            snippet=BeautifulSoup(entry.summary, "html.parser").get_text(),
+                            snippet=BeautifulSoup(entry.summary, "html.parser").get_text() if hasattr(entry, 'summary') else "",
                         )
                     )
                 except Exception as e:
-                    logger.debug(f"Failed to parse entry: {e}")
+                    logger.warning(f"Failed to create NewsItem: {e}", exc_info=True)
                     continue
 
-            logger.info(f"Collected {len(items)} sector news articles")
+            logger.info(f"Collected {len(items)} India-focused sector news articles (from {len(feed.entries)} total entries, {len(recent_items)} recent, {len(older_items)} older)")
+            if len(items) == 0 and len(feed.entries) > 0:
+                logger.warning(f"No articles could be processed. Feed entries: {len(feed.entries)}")
             return items
         except Exception as e:
-            logger.error(f"Failed to collect sector news: {e}")
+            logger.error(f"Failed to collect sector news for {sector}: {e}", exc_info=True)
             return []
 
